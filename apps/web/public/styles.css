@@ -188,3 +188,15 @@ dd { margin: 0; }
   max-width: 560px;
 }
 #toast.error { border-left-color: var(--err); }
+
+/* Added by the Magnetic integration (see extensions.js). */
+.magnetic {
+  display: block;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.magnetic dl { margin-bottom: 12px; }
+.status.processing, .status.received { color: var(--warn); }
+.status.completed { color: var(--ok); }
+.status.cancelled { color: var(--err); }

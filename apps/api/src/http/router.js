@@ -12,6 +12,7 @@ import * as submissions from '../services/submissions.js';
 import * as documents from '../services/documents.js';
 import { json, fail, readJsonBody, serveStatic } from './respond.js';
 import * as bytes from './documents.js';
+import * as webhook from './webhook.js';
 
 const routes = [
   ['GET', /^\/api\/orgs$/, () => orgs.listOrgs()],
@@ -27,6 +28,16 @@ const routes = [
   ['GET', /^\/api\/submissions\/([\w-]+)$/, (m) => submissions.getSubmission(m[1])],
   ['POST', /^\/api\/submissions\/([\w-]+)\/submit$/, (m) =>
     submissions.submitSubmission(m[1])],
+  ['POST', /^\/api\/submissions\/([\w-]+)\/sync$/, (m) =>
+    submissions.syncSubmission(m[1])],
+  ['GET', /^\/api\/integrations\/magnetic$/, (_m, _b, q) =>
+    submissions.magneticStatus(q.get('orgId'))],
+  ['PUT', /^\/api\/integrations\/magnetic\/credentials$/, (_m, body) =>
+    submissions.setMagneticCredentials(body.orgId, body)],
+  ['DELETE', /^\/api\/integrations\/magnetic\/credentials$/, (_m, body) =>
+    submissions.removeMagneticCredentials(body.orgId)],
+  ['GET', /^\/api\/submissions\/([\w-]+)\/magnetic$/, (m) =>
+    submissions.magneticLink(m[1])],
 
   ['DELETE', /^\/api\/submissions\/([\w-]+)\/documents\/([\w-]+)$/, (m) =>
     documents.removeDocument(m[1], m[2])],
@@ -40,6 +51,13 @@ export async function handle(req, res) {
   if (!pathname.startsWith('/api/')) return serveStatic(res, pathname);
 
   try {
+    // Signature is over the raw body, so this must not go through the JSON
+    // router — see integrations/magnetic-webhook.js.
+    const hook = pathname.match(webhook.PATH);
+    if (hook && req.method === 'POST') {
+      return await webhook.receive(req, res, hook[1]);
+    }
+
     const up = pathname.match(bytes.UPLOAD);
     if (up && req.method === 'POST') return await bytes.upload(req, res, up[1]);
 
