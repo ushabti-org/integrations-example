@@ -1,97 +1,144 @@
-# Partner console
+# Magnetic Integrations API — example integration
 
-A minimal app for managing client submissions across multiple organizations: pick an
-org, create clients, create submissions, attach documents, submit.
+A complete, runnable example of connecting an existing application to the
+[Magnetic Integrations API](https://integrations.magnetictax.com/): create clients,
+upload their documents, submit them for preparation, and receive status updates by
+webhook — all without changing the host application's own data model.
 
-It runs entirely against a local JSON store. There is no backend service behind it and
-nothing to configure — clone it and run it.
+The repository is two things side by side:
+
+- **A small "partner console" app** (`apps/`) that stands in for *your* existing product —
+  it manages clients and submissions in its own local store, and knows nothing about Magnetic.
+- **An integration layer** (`apps/api/src/integrations/`, plus one seam in `services/submissions.js`
+  and the console's `extensions.js`) that sends those submissions to Magnetic.
+
+The point of the example is the second part, and how little of the first it has to touch.
+You can lift the `integrations/` folder and the single seam into your own app and follow the
+same shape.
+
+## How the integration works
+
+### One seam, base app untouched
+
+When a submission is finalized, the base app calls a single function — `sendToMagnetic()` in
+`apps/api/src/services/submissions.js`. Everything Magnetic-specific hangs off that one call.
+The base app's records are never modified: a submission sent to Magnetic is byte-for-byte
+identical to one the base app produces on its own. The remote IDs and status live in a separate
+`magnetic-links.json`, so removing the integration leaves your data exactly as it was.
+
+### The mapping
+
+Magnetic's model is client-centric: documents are uploaded against a **client**, and a
+**submission** takes whichever of that client's finalized documents aren't already attached to
+one. The example translates your submission into that model in three steps:
+
+1. **Ensure the client exists** — `POST /v1/clients`
+2. **Upload this submission's documents** — `prepare` → presigned upload to storage → `finalize`
+3. **Create the submission** — `POST /v1/clients/{id}/submissions`
+
+Each step is recorded the moment it succeeds, so an interrupted run resumes where it left off
+instead of creating a duplicate client or submission. This is the recommended pattern — persist
+each remote ID as soon as the API returns it.
+
+### Credentials are per organization
+
+Magnetic issues **one API key per organization**, and a key can only ever see its own org's
+data. The example stores a separate key per org and always calls with the credentials of the
+org the work belongs to — there is deliberately no shared or fallback key, so one firm's returns
+can never be filed under another.
+
+Keys and webhook secrets are **sealed with AES-256-GCM and stored encrypted at rest**, never
+passed through the environment. The org ID is bound in as additional authenticated data, so a
+sealed credential can't be moved from one org's record to another. The master key comes from
+`MAGNETIC_ENCRYPTION_KEY`; in a real deployment, source that from a KMS (the only function to
+change is `masterKey()` in `magnetic-credentials.js`).
+
+### Webhooks
+
+Magnetic delivers status updates (`processing`, `completed`, …) to a URL you configure per org.
+The example exposes one path per org — `/api/webhooks/magnetic/{slug}` — so the URL itself
+identifies which org, and therefore which signing secret, a delivery belongs to. Each delivery
+is verified with **HMAC-SHA256 over the raw request body** using a constant-time comparison, and
+handled idempotently because delivery is at-least-once. A valid signature only proves the sender
+holds *that org's* secret, so the receiver also refuses to apply an update to a submission that
+belongs to a different org.
 
 ## Running it
 
+You need Node 22 (built-ins only — no dependencies, no build step).
+
 ```bash
-npm start               # http://localhost:4000
-npm run dev             # same, with --watch
+npm start                 # http://localhost:4000
+npm run dev               # same, with --watch
 ```
 
-No dependencies and no build step — Node 22 built-ins only, so there is nothing to
-install and nothing to audit. Set `PORT` to use a different port.
+Out of the box the app runs entirely against a local JSON store with no integration active — an
+org with no Magnetic credentials simply behaves like the base app. To wire an org up to Magnetic:
 
-State lives in `apps/api/data.json` and uploaded files in `apps/api/uploads/`, both
-gitignored. Delete them to reset.
+1. **Set a master encryption key** so credentials can be sealed at rest:
 
-## Layout
+   ```bash
+   export MAGNETIC_ENCRYPTION_KEY="$(openssl rand -hex 32)"
+   ```
 
-An npm workspace with two apps. The api serves the web app's static files, so there is
-one process and one origin; if they ever need to deploy separately, that is the seam.
+2. **Connect an org's key** from the console (the integration panel added by `extensions.js`),
+   or by POSTing the org's API key to the integration's credential endpoint. The key is sealed
+   immediately; the status endpoint only ever returns a masked hint, never the secret.
 
-```
-apps/web/public/            org selector plus three panes: clients, submissions, detail
-apps/api/src/
-  server.js                 bootstrap: create server, listen
-  http/router.js            route table, dispatch, 404/405
-  http/documents.js         upload and download — bytes, not JSON
-  http/respond.js           json(), error mapping, static, Content-Disposition
-  services/errors.js        ApiError and the submission status enum
-  services/orgs.js          organizations — the tenant boundary
-  services/clients.js       client rules
-  services/documents.js     accepted types, size limits, content sniffing
-  services/submissions.js   submission rules and state transitions
-  db/index.js               persistence primitive — the only file that knows
-                            records live in a JSON file
-  db/orgs.js                repositories
-  db/clients.js
-  db/submissions.js
-  db/files.js               blob storage for uploaded bytes
-fixtures/                   sample files for exercising upload rejection paths
-```
+3. **Point at the right environment.** The client defaults to production
+   (`https://api.magnetictax.com`). An API key is issued for a specific environment; set
+   `MAGNETIC_BASE_URL` to the host your key was issued for if it isn't production.
 
-The layering is worth keeping as this grows:
+4. **Submit.** Create a client, attach documents, and submit — the submission is mirrored to
+   Magnetic, and status flows back in over the webhook.
 
-- **services throw, http responds.** Services raise `ApiError` and never touch `res`;
-  `http/respond.js` is the single place a domain error becomes a status code.
-- **services talk to repositories, not to storage.** Swapping the JSON file for a real
-  database means rewriting `db/` and leaving `services/` alone.
-- **`server.js` does nothing but listen.** Routing lives in `http/router.js`.
+### Testing the full lifecycle with a sandbox key
 
-Several functions carry `OPEN:` comments recording assumptions the current behaviour
-rests on — whether submitting twice should be idempotent, whether lists ought to
-paginate. They are open questions, not decoration.
+A **sandbox** key lets you exercise the entire asynchronous path in seconds instead of waiting
+for a real preparer. Create a submission as usual, then drive it to completion with
+`POST /v1/submissions/{id}/sandbox/complete` — Magnetic fires real signed webhooks for the
+transition, so your receiver, signature verification, and output-document handling all run
+exactly as they would in production.
 
-## Organizations
+### Configuration
 
-Everything is scoped to an organization. Clients belong to one; submissions inherit it
-through their client; nothing is visible across orgs. Two are seeded on first run
-(`acme-accounting`, `beacon-tax-partners`) and more can be added from the header.
+| Variable | Purpose | Default |
+|---|---|---|
+| `MAGNETIC_ENCRYPTION_KEY` | Master key that seals stored credentials (**required** to connect an org) | — |
+| `MAGNETIC_BASE_URL` | API host to call | `https://api.magnetictax.com` |
+| `MAGNETIC_TAX_SOFTWARE` | Default tax software for submissions | none |
+| `MAGNETIC_TAX_YEAR` | Default tax year for submissions | none |
+| `MAGNETIC_CREDENTIALS_FILE`, `MAGNETIC_LINKS_FILE` | Where sealed credentials and remote-link state live | alongside the app data |
+| `PORT` | Web/API port | `4000` |
 
-Two rather than one on purpose — with a single org, a scoping bug looks identical to
-correct behaviour, because everything still shows up.
+## Adapting it to your app
 
-Every tenant-scoped read takes `?orgId=` explicitly and 404s without it, rather than
-defaulting to "the first org" and quietly showing the wrong firm's data.
+The integration is intentionally isolated so you can reuse it:
 
-## What it does today
+- **`apps/api/src/integrations/`** — the API client, the encrypted credential store, the
+  remote-link store, and the webhook receiver. This folder is portable as-is.
+- **`services/submissions.js` → `sendToMagnetic()`** — the single seam where your app hands a
+  finalized submission to Magnetic. Point your own "submit" action here.
+- **`apps/web/public/extensions.js`** — the console UI for connecting an org and showing remote
+  status, added through the base app's extension point without editing its pages.
 
-- Switch between organizations, and create new ones
-- Create clients and submissions
-- Upload real files (PDF, Word, Excel, CSV, images) up to 25 MB, via picker or drag-drop
-- Per-document notes; download or preview inline
-- Submit, which locks the submission against further document changes
+Wherever your app finalizes a submission, call the equivalent of `sendToMagnetic()` and store the
+returned remote IDs. Everything else — credential sealing, the upload handshake, webhook
+verification — carries over unchanged.
 
-Error handling is deliberately explicit: `422` submitting with no documents, `409` on
-double-submit or editing after submit, `415` for unsupported types, and `415` again for a
-file whose bytes don't match its extension (a `.txt` renamed to `.pdf` is rejected by
-magic-byte sniffing, not trusted).
+## The base "partner console" app
 
-`fixtures/` covers all three cases without hunting for test files:
-`sample-document.pdf` (valid), `mislabelled.pdf` (a text file wearing a `.pdf`
-extension), and `unsupported-type.txt`.
+The host app is a minimal multi-organization submission manager: pick an org, create clients and
+submissions, attach documents (PDF/Word/Excel/CSV/images up to 25 MB, validated by content, not
+extension), and submit. It persists to a single local JSON file and has no dependencies, so it's
+easy to run and read. Everything is scoped to an organization — clients belong to one, submissions
+inherit it — which is what makes it a faithful stand-in for a real multi-tenant product.
 
-## Known rough edges
+State lives in `apps/api/data.json` and uploaded files in `apps/api/uploads/` (both gitignored);
+delete them to reset. `fixtures/` has sample files for exercising the upload validation paths.
 
-- Persistence is a single JSON file rewritten on every change. Fine for one user on a
-  laptop; not fine for anything concurrent.
-- No auth. Anyone who can reach the port can drive it — so organizations are a way of
-  organising data, not a security boundary. Listing is scoped, but fetching a submission
-  or document by ID is not org-checked; with no identity to check against, there is
-  nothing to enforce.
-- No pagination anywhere in the UI.
+## Reference
+
+- **API documentation:** https://integrations.magnetictax.com/
+- **Authentication, uploads, submissions, sandbox, webhooks** are each covered there; this example
+  implements all of them end to end.
