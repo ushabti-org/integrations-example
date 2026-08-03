@@ -1,0 +1,6 @@
+# Runtime state — regenerated on demand, never committed
+apps/api/data.json
+apps/api/uploads/
+
+node_modules/
+.DS_Store

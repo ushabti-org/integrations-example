@@ -1,0 +1,9 @@
+{
+  "name": "@app/web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Frontend: static console, served by @app/api",
+  "scripts": {
+    "start": "echo 'Static assets — served by @app/api. Run npm start at the repo root.'"
+  }
+}

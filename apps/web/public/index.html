@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Partner console</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header>
+      <h1>Partner console</h1>
+      <div class="org-bar">
+        <label for="org-select" class="sr-label">Organization</label>
+        <select id="org-select"></select>
+        <button type="button" id="add-org" class="secondary">New organization</button>
+      </div>
+    </header>
+
+    <form id="org-form" hidden>
+      <input name="name" placeholder="Organization name" required />
+      <button type="submit">Create</button>
+      <button type="button" id="cancel-org" class="secondary">Cancel</button>
+    </form>
+
+    <main>
+      <section class="panel">
+        <h2>Clients</h2>
+        <form id="client-form">
+          <input name="name" placeholder="Client name" required />
+          <input name="contactEmail" type="email" placeholder="Contact email (optional)" />
+          <input name="industry" placeholder="Industry (optional)" />
+          <button type="submit">Create client</button>
+        </form>
+        <ul id="clients" class="list"></ul>
+      </section>
+
+      <section class="panel">
+        <h2>Submissions</h2>
+        <form id="submission-form">
+          <select name="clientId" required>
+            <option value="">Select a client…</option>
+          </select>
+          <input name="reference" placeholder="Reference (optional)" />
+          <input name="notes" placeholder="Notes (optional)" />
+          <button type="submit">Create submission</button>
+        </form>
+        <ul id="submissions" class="list"></ul>
+      </section>
+
+      <section class="panel">
+        <h2>Detail</h2>
+        <div id="detail" class="empty">Select a submission.</div>
+      </section>
+    </main>
+
+    <div id="toast" hidden></div>
+    <script type="module" src="/app.js"></script>
+    <script type="module" src="/extensions.js"></script>
+  </body>
+</html>

@@ -1,0 +1,11 @@
+{
+  "name": "partner-console",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Minimal console for managing client submissions",
+  "workspaces": ["apps/*"],
+  "scripts": {
+    "start": "npm run start --workspace @app/api",
+    "dev": "npm run dev --workspace @app/api"
+  }
+}
