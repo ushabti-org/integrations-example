@@ -1,0 +1,41 @@
+# Copy this file to .github/workflows/auto-approve-trigger.yml in every repo
+# listed in github-bot's ENV_REPOS_AUTO_APPROVE. It holds no approval logic: it
+# hands the PR to ushabti-org/github-bot, which decides and approves.
+#
+# Needs two org secrets, set as BOTH Actions and Dependabot secrets (Dependabot-
+# opened PRs only see Dependabot secrets): AUTO_APPROVE_APP_ID and
+# AUTO_APPROVE_APP_PRIVATE_KEY -- the magnetic-github-bot app's id and key.
+name: Auto-approve trigger
+
+on:
+  # pull_request_target so fork and Dependabot PRs can reach the secrets. Safe
+  # because nothing here checks out or runs the PR's code.
+  pull_request_target:
+    # review_requested: re-requesting review clears a "changes requested" block.
+    types: [opened, reopened, ready_for_review, review_requested]
+
+permissions: {}
+
+jobs:
+  dispatch:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/create-github-app-token@v2
+        id: app
+        with:
+          app-id: ${{ secrets.AUTO_APPROVE_APP_ID }}
+          private-key: ${{ secrets.AUTO_APPROVE_APP_PRIVATE_KEY }}
+          owner: ushabti-org
+          repositories: github-bot
+
+      - name: Dispatch PR to github-bot
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh api repos/ushabti-org/github-bot/dispatches \
+            -f event_type=auto-approve \
+            -f "client_payload[repo]=$REPO" \
+            -f "client_payload[pr_number]=$PR_NUMBER"
