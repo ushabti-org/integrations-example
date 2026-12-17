@@ -4,3 +4,5 @@ apps/api/uploads/
 
 node_modules/
 .DS_Store
+apps/api/magnetic-links.json
+apps/api/magnetic-credentials.json
